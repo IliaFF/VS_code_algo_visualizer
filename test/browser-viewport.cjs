@@ -243,6 +243,43 @@ window.addEventListener('load', async () => {
             await send({...programState, data});
             check(!document.querySelector('.program-pseudocode'), 'missing or blank program pseudocode has no control');
         }
+        const blocks = [
+            {id: 'main', file: 'main.cjs', text: programText},
+            {id: 'result', file: 'main.cjs', text: 'Верни результат.', blankLines: 2},
+            {id: 'helper', file: 'helper.cjs', text: 'Проверь значение.'},
+            {id: 'missing', file: 'helper.cjs', text: 'Недоступный участок.'}
+        ];
+        const linkedState = {...programState, data: {...programState.data, pseudocode: blocks}, programOpen: false};
+        await send(linkedState);
+        const summary = document.querySelector('.program-pseudocode summary');
+        summary.focus();
+        summary.click();
+        check(window.browserMessages.at(-1).type === 'program-open', 'opening the linked view informs the host');
+        const opened = {...linkedState, programOpen: true, programErrors: {missing: 'Нет якоря'}};
+        await send(opened);
+        const view = document.querySelector('.program-pseudocode');
+        check(view.open && document.activeElement === view.querySelector('summary'), 'opening keeps focus on its summary');
+        check([...view.querySelectorAll('h3')].map(heading => heading.textContent).join(',') === 'main.cjs,helper.cjs', 'file headings preserve source order');
+        const [main, result, helper, missing] = view.querySelectorAll('.program-block');
+        check(main.textContent === programText && !main.children.length, 'linked code is rendered as plain text with indentation');
+        check(getComputedStyle(main).whiteSpace === 'pre-wrap', 'linked code retains whitespace');
+        const gap = result.getBoundingClientRect().top - main.getBoundingClientRect().bottom;
+        check(Math.abs(gap - 2 * parseFloat(getComputedStyle(result).lineHeight)) < 1, 'two blank lines retain their precise height');
+        check(missing.disabled && view.querySelector('#' + missing.getAttribute('aria-describedby'))?.textContent === 'Нет якоря', 'an invalid binding leaves readable text and a warning');
+        main.focus();
+        main.click();
+        check(window.browserMessages.at(-1).type === 'program-reveal' && window.browserMessages.at(-1).id === 'main', 'choosing a block asks the host to reveal its range');
+        let scrolled = false;
+        helper.scrollIntoView = ({block}) => { scrolled = block === 'nearest'; };
+        await send({...opened, activeProgram: 'helper', fromEditor: true});
+        check(helper.getAttribute('aria-pressed') === 'true' && main.getAttribute('aria-pressed') === 'false', 'editor selection highlights only the matching block');
+        check(scrolled && document.activeElement === main, 'following the editor scrolls without stealing focus');
+        await send({...opened, activeProgram: null, fromEditor: true});
+        check(!view.querySelector('[aria-pressed="true"]'), 'an unmatched source selection clears the pseudocode marker');
+        view.querySelector('summary').click();
+        check(window.browserMessages.at(-1).type === 'program-close', 'closing the linked view informs the host');
+        await send(linkedState);
+        check(!document.querySelector('.program-pseudocode').open, 'the host closes the linked view');
         report.ok = true;
     } catch (error) { report.error = error.message; }
     const output = document.createElement('pre'); output.id = 'viewport-report';

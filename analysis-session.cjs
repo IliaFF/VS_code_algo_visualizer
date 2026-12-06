@@ -40,6 +40,8 @@ async function createAnalysisSession(vscode, root, analysisUri) {
     });
     let route = {kind: 'overview'};
     let activeNode = null;
+    let programOpen = false;
+    let activeProgram = null;
     let bound;
     let revision = 0;
     let epoch = 0;
@@ -84,15 +86,25 @@ async function createAnalysisSession(vscode, root, analysisUri) {
             : {...selected, bindingError: file?.error || 'Файл недоступен', nodes: selected.nodes.map(node => ({...node, bindingError: file?.error || 'Файл недоступен'})),
                 groups: selected.groups?.map(group => ({...group, bindingError: file?.error || 'Файл недоступен'}))};
     }
+    const programBlocks = () => Array.isArray(data.pseudocode) ? data.pseudocode : [];
+    function bindSource(source) {
+        const file = files.get(source.file);
+        return file?.document ? resolveSection(file.document.getText(), {range: source.range, nodes: []})
+            : {bindingError: file?.error || 'Файл недоступен'};
+    }
     function send(fromEditor = false) {
         if (disposed) return;
         revision++;
         const overviewCode = Object.fromEntries(data.overview.nodes.map(node => [node.id, overviewSources(data, node).map(source => {
-            const file = files.get(source.file);
-            const resolved = file?.document ? resolveSection(file.document.getText(), {...source, nodes: []}) : {bindingError: file?.error || 'Файл недоступен'};
-            return {...source, binding: resolved.binding, bindingError: resolved.bindingError};
+            const {binding, bindingError} = bindSource(source);
+            return {...source, binding, bindingError};
         })]));
+        const programErrors = programOpen ? Object.fromEntries(programBlocks().flatMap(block => {
+            const {bindingError} = bindSource(block);
+            return bindingError ? [[block.id, bindingError]] : [];
+        })) : undefined;
         panel.webview.postMessage({type: 'analysis-state', revision, data, route, bound, activeNode, detailLocked, fromEditor, overviewCode,
+            programOpen, activeProgram, programErrors,
             graph: bound?.layout === 'graph' ? projectGraph(bound, openGroups()) : undefined, expanded: bound ? [...openGroups()] : [],
             canBack: history.length > 0, loadError, actionError,
             freshness: Object.fromEntries(data.entries.filter(item => item.kind === 'file').map(entry => {
@@ -105,20 +117,34 @@ async function createAnalysisSession(vscode, root, analysisUri) {
         clear();
         if (remember) history.push({...route, activeNode});
         route = next;
+        programOpen = false; activeProgram = null;
         activeNode = next.activeNode || null;
         actionError = '';
         rebind();
         if (detailLocked) foldSection();
         send();
     }
-    function follow(editor, selections = editor?.selections || [editor?.selection]) {
-        if (!editor || disposed) return;
+    function follow(editor, selections = editor?.selections || [editor?.selection], fromEditor = true) {
+        if (!editor || disposed || (activeProgram && manualEpoch === epoch)) return;
         ++epoch;
         clear();
-        activeNode = null;
+        activeNode = null; activeProgram = null;
         const selection = selections.length === 1 && selections[0];
         const matches = [];
-        if (selection?.start && selection?.end && route.kind === 'overview') {
+        if (selection?.start && selection?.end && route.kind === 'overview' && programOpen) {
+            for (const block of programBlocks()) {
+                const file = files.get(block.file);
+                if (file?.uri?.toString() !== editor.document.uri.toString()) continue;
+                const {binding} = bindSource(block);
+                if (binding && contains(binding, selection)) matches.push({id: block.id, binding});
+            }
+            if (matches.length === 1) {
+                activeProgram = matches[0].id;
+                column = editor.viewColumn || column;
+                highlight(editor, matches[0].binding);
+            }
+        }
+        if (selection?.start && selection?.end && route.kind === 'overview' && !programOpen) {
             const nodes = data.overview.nodes.flatMap(node => {
                 for (const source of overviewSources(data, node)) {
                     const file = files.get(source.file);
@@ -165,7 +191,7 @@ async function createAnalysisSession(vscode, root, analysisUri) {
                 if (target?.binding) highlight(editor, target.binding);
             }
         }
-        send(true);
+        send(fromEditor);
     }
     async function revealSource(source, hover = false, selected, nodeId) {
         if (hover) return showSource(source, hover, selected, nodeId);
@@ -220,7 +246,8 @@ async function createAnalysisSession(vscode, root, analysisUri) {
                     history.length = 0; expanded.clear();
                     if (route.kind === 'section' && !section()) route = {kind: 'overview'};
                     if (route.kind === 'path' && !data.entries.some(entry => entry.path === route.id)) route = {kind: 'overview'};
-                    activeNode = null;
+                    activeNode = null; activeProgram = null;
+                    programOpen = programOpen && programBlocks().length > 0;
                     panel.title = data.title;
                     rebind(); send();
                 } catch (error) {
@@ -240,6 +267,22 @@ async function createAnalysisSession(vscode, root, analysisUri) {
                 if (hoverEpoch === epoch) { ++epoch; clear(); }
                 return;
             }
+            if (route.kind === 'overview' && ['program-open', 'program-close'].includes(message.type) && programBlocks().length) {
+                ++epoch; clear(); actionError = '';
+                programOpen = message.type === 'program-open';
+                activeProgram = null; activeNode = null;
+                if (programOpen && vscode.window.activeTextEditor) return follow(vscode.window.activeTextEditor, undefined, false);
+                return send();
+            }
+            if (route.kind === 'overview' && programOpen && message.type === 'program-reveal') {
+                const block = programBlocks().find(item => item.id === message.id);
+                if (!block) return;
+                ++epoch; clear(); actionEpoch = epoch; actionError = '';
+                activeNode = null; activeProgram = block.id;
+                await revealSource(block);
+                if (!disposed && actionEpoch === epoch) send();
+                return;
+            }
             if (message.type === 'lock-detail') { detailLocked = !detailLocked; return send(); }
             if (message.type === 'expand-active') {
                 if (route.kind === 'overview') {
@@ -255,10 +298,12 @@ async function createAnalysisSession(vscode, root, analysisUri) {
             if (route.kind === 'overview' && message.type === 'overview-select') {
                 if (!data.overview.nodes.some(node => node.id === message.id)) return;
                 ++epoch; clear();
-                activeNode = message.id;
+                activeNode = message.id; activeProgram = null;
                 return send();
             }
             if (route.kind === 'overview' && ['overview-inspect', 'overview-hover', 'overview-reveal'].includes(message.type)) {
+                if (programOpen && message.type === 'overview-hover') return;
+                activeProgram = null;
                 const node = data.overview.nodes.find(item => item.id === message.id);
                 if (!node) return;
                 const sources = overviewSources(data, node);
@@ -312,6 +357,7 @@ async function createAnalysisSession(vscode, root, analysisUri) {
         } catch (error) {
             if (!disposed && actionEpoch === epoch) {
                 clear();
+                if (message.type === 'program-reveal') activeProgram = null;
                 if (!['hover', 'overview-hover'].includes(message.type)) { actionError = error.message; send(); }
             }
         }
@@ -331,7 +377,7 @@ async function createAnalysisSession(vscode, root, analysisUri) {
         const file = [...files.values()].find(file => file.uri?.toString() === event.document.uri.toString());
         if (!file) return;
         file.document = event.document;
-        ++epoch; clear(); activeNode = null;
+        ++epoch; clear(); activeNode = null; activeProgram = null;
         rebind(); send();
     }));
     subscriptions.push(vscode.window.onDidChangeTextEditorSelection(event => follow(event.textEditor, event.selections)));

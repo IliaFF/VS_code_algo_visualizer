@@ -41,6 +41,10 @@ article.overview-card{background:var(--vscode-sideBar-background,var(--vscode-ed
 .card-detail button{padding:6px 8px;font-size:12px;margin:4px 0}.card-detail h4{margin:4px 0}.card-detail .properties{padding:6px}
 
 .card-detail .pseudocode,.program-pseudocode p{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 8px}
+.program-pseudocode h3{margin:8px 0 4px;overflow-wrap:anywhere}
+.program-block{display:block;width:100%;margin:0;padding:0 4px;text-align:start;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;color:inherit;background:transparent;border:0;border-inline-start:3px solid transparent}
+.program-block[aria-pressed=true]{background:var(--vscode-editor-findMatchHighlightBackground,#414e5d);border-inline-start-color:var(--vscode-focusBorder,#70d4d4)}
+.program-block:not(:disabled):hover{outline:1px solid var(--vscode-focusBorder,#70d4d4);outline-offset:-1px}
 
 .graph-legend{margin:8px 0;color:var(--vscode-descriptionForeground,#aab6c5);font-size:12px}
 .graph-legend summary:focus-visible{outline:2px solid var(--vscode-focusBorder,#70d4d4)}

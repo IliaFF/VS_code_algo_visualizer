@@ -173,6 +173,62 @@ test('Выбор связанного блока остаётся в обзор�
     assert.equal(h.calls.length, 0);
 });
 
+test('Открытый псевдокод связывает блоки с двумя файлами и пропускает неоднозначный выбор', async t => {
+    const h = await harness(t, async root => {
+        const json = path.join(root, 'analysis.json');
+        const data = JSON.parse(await fs.readFile(json));
+        await fs.writeFile(path.join(root, 'helper.cjs'), 'return result;');
+        data.entries.push({...data.entries.find(entry => entry.kind === 'file'), path: 'helper.cjs'});
+        const block = (id, file, anchor) => ({id, file, range: {start: anchor, end: anchor}, text: 'Верни результат.'});
+        data.pseudocode = [
+            block('check', 'algorithm.cjs', 'const isPositive'),
+            block('helper', 'helper.cjs', 'return result;'),
+            block('overlap', 'helper.cjs', 'result'),
+            block('missing', 'helper.cjs', 'not found')
+        ];
+        await fs.writeFile(json, JSON.stringify(data));
+    });
+    await h.send('program-reveal', 'check');
+    assert.equal(h.editors.length, 0);
+    await h.send('program-open');
+    assert.equal(h.state().programOpen, true);
+    assert.ok(h.state().programErrors.missing);
+    await h.send('program-reveal', 'missing');
+    assert.equal(h.state().activeProgram, null);
+    assert.ok(h.state().actionError);
+    await h.send('program-reveal', 'check');
+    const main = h.editors[0];
+    const range = main.decorations[0];
+    assert.equal(h.state().activeProgram, 'check');
+    assert.equal(h.calls.at(-1).preserveFocus, true);
+    h.move(main, {start: range.end, end: range.end});
+    assert.equal(h.state().activeProgram, null);
+    h.move(main, range);
+    assert.equal(h.state().activeProgram, 'check');
+    await h.send('program-reveal', 'helper');
+    const second = h.editors[1];
+    assert.equal(h.state().activeProgram, 'helper');
+    assert.equal(main.decorations.length, 0);
+    const start = {line: 0, character: 0};
+    h.move(second, {start, end: start});
+    assert.equal(h.state().activeProgram, 'helper');
+    const overlap = {line: 0, character: 7};
+    h.move(second, {start: overlap, end: overlap});
+    assert.equal(h.state().activeProgram, null);
+    assert.equal(second.decorations.length, 0);
+    h.move(second, {start, end: start}, true);
+    assert.equal(h.state().activeProgram, null);
+    await h.send('program-close');
+    h.move(second, {start, end: start});
+    assert.equal(h.state().activeProgram, null);
+    await h.send('program-open');
+    const stale = h.state().revision;
+    await h.send('section', h.state().data.sections[0].id);
+    assert.equal(h.state().programOpen, false);
+    await h.session.panel.receive({type: 'program-reveal', id: 'check', revision: stale});
+    assert.equal(h.state().activeProgram, null);
+});
+
 test('Курсор сохраняет обзор и выбирает карточку раздела без групп', async t => {
     const h = await harness(t, async root => {
         const file = path.join(root, 'analysis.json');
@@ -308,12 +364,15 @@ test('Файловая граница: ссылки наружу запреще�
     await assert.rejects(safeUri(h.vscode, h.vscode.Uri.file(h.root), path.join(outside, 'secret')), /за корень/);
     const next = structuredClone(h.state().data);
     next.entries[0].path = 'missing.cjs';
+    for (const block of next.pseudocode) block.file = 'missing.cjs';
     for (const section of next.sections) {
         section.file = 'missing.cjs';
         for (const node of section.nodes) if (node.callee) node.callee.file = 'missing.cjs';
     }
     await fs.writeFile(path.join(h.root, 'analysis.json'), JSON.stringify(next));
     await h.send('reload');
+    await h.send('program-open');
+    assert.ok(h.state().programErrors[next.pseudocode[0].id]);
     await h.send('section', 'sum-positive');
     assert.equal(h.state().freshness['missing.cjs'], 'unavailable');
     assert.ok(h.state().bound.bindingError);

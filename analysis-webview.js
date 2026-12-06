@@ -641,11 +641,59 @@ function animateGraph(previous, owners) {
         edges.animate([{opacity: 0}, {opacity: 1}], {duration: 100});
     });
 }
+function programView(open) {
+    const {pseudocode} = state.data;
+    const linked = Array.isArray(pseudocode);
+    if (!linked && !pseudocode?.trim()) return null;
+    const program = element('details', undefined, 'program-pseudocode');
+    const summary = element('summary', 'Псевдокод программы');
+    program.append(summary);
+    if (!linked) {
+        program.open = Boolean(open);
+        program.append(element('p', pseudocode));
+        return program;
+    }
+    summary.addEventListener('click', event => {
+        event.preventDefault();
+        send(program.open ? 'program-close' : 'program-open');
+    });
+    let file;
+    for (const block of pseudocode) {
+        if (block.file !== file) {
+            file = block.file;
+            program.append(element('h3', file));
+        }
+        const item = button(block.text, 'program-reveal', block.id);
+        item.classList.add('program-block');
+        if (block.blankLines) item.style.marginBlockStart = block.blankLines + 'lh';
+        const error = state.programErrors?.[block.id];
+        if (error) {
+            item.disabled = true;
+            const warning = element('div', error, 'warning');
+            warning.id = 'program-warning-' + block.id;
+            item.setAttribute('aria-describedby', warning.id);
+            program.append(item, warning);
+        } else program.append(item);
+    }
+    return program;
+}
+function markProgram() {
+    const view = document.querySelector('.program-pseudocode');
+    if (!view || !Array.isArray(state.data.pseudocode)) return;
+    view.open = Boolean(state.programOpen);
+    for (const item of view.querySelectorAll('.program-block')) {
+        const selected = view.open && item.dataset.id === state.activeProgram;
+        const wasSelected = item.getAttribute('aria-pressed') === 'true';
+        item.setAttribute('aria-pressed', String(selected));
+        if (selected && !wasSelected && state.fromEditor) item.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: motion()});
+    }
+}
 function render() {
-    const key = JSON.stringify([state.route, state.data, state.bound, state.graph, state.expanded, state.detailLocked, state.freshness, state.overviewCode, state.loadError, state.actionError]);
+    const key = JSON.stringify([state.route, state.data, state.bound, state.graph, state.expanded, state.detailLocked, state.freshness, state.overviewCode, state.programErrors, state.loadError, state.actionError]);
     const sameRoute = renderedRoute === routeKey();
     byId('back').disabled = !state.canBack;
     if (key === layoutKey) {
+        markProgram();
         markSelection();
         if (!dragging) revealSelection();
         return;
@@ -659,6 +707,7 @@ function render() {
     layoutKey = key; renderedRoute = routeKey();
     graphObserver?.disconnect(); inputController?.abort(); inputController = new AbortController(); dragging = false;
     const focused = document.activeElement?.dataset.action ? {...document.activeElement.dataset} : null;
+    const focusedProgram = document.activeElement?.matches('.program-pseudocode summary');
     byId('analysis-title').textContent = state.data.title;
     byId('load-error').textContent = state.loadError;
     byId('action-error').textContent = state.actionError;
@@ -671,12 +720,8 @@ function render() {
     byId('analysis-status').textContent = '';
     if (state.route.kind === 'overview') {
         parent.append(element('h2', 'Общая логика проекта'), element('p', state.data.summary));
-        if (state.data.pseudocode?.trim()) {
-            const program = element('details', undefined, 'program-pseudocode');
-            program.open = Boolean(pseudocodeOpen);
-            program.append(element('summary', 'Псевдокод программы'), element('p', state.data.pseudocode));
-            parent.append(program);
-        }
+        const program = programView(pseudocodeOpen);
+        if (program) parent.append(program);
         mapSearch(parent);
         const links = element('section', undefined, 'overview-links');
         links.setAttribute('aria-labelledby', 'overview-links-title');
@@ -735,9 +780,11 @@ function render() {
     if (viewport && camera) {
         viewport.scrollLeft = camera.left; viewport.scrollTop = camera.top;
     }
+    markProgram();
     markSelection();
     revealSelection(!sameRoute);
     animateGraph(previous, owners);
+    if (focusedProgram && sameRoute && !state.fromEditor) parent.querySelector('.program-pseudocode summary')?.focus({preventScroll: true});
     if (focused && !state.fromEditor) [...document.querySelectorAll('button[data-action]')].find(item => item.dataset.action === focused.action
         && item.dataset.id === focused.id && item.dataset.source === focused.source)?.focus({preventScroll: true});
 }

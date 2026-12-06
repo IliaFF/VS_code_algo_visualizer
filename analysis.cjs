@@ -40,7 +40,6 @@ function validPath(value, directory = false) {
 }
 function validateAnalysis(data) {
     object(data, ['version', 'title', 'summary', 'entries', 'overview', 'sections'], ['properties', 'pseudocode'], '$');
-    if (Object.hasOwn(data, 'pseudocode') && typeof data.pseudocode !== 'string') fail('pseudocode', 'нужен текст');
     if (data.version !== 1) fail('version', 'поддерживается только версия 1');
     text(data.title, 'title'); text(data.summary, 'summary');
     array(data.entries, 'entries', true); array(data.sections, 'sections', true);
@@ -55,6 +54,18 @@ function validateAnalysis(data) {
     }
     const sections = ids(data.sections, 'sections');
     const file = value => { if (entries.get(value)?.kind !== 'file') fail('file', 'неописанный файл: ' + value); };
+    if (Object.hasOwn(data, 'pseudocode') && typeof data.pseudocode !== 'string') {
+        array(data.pseudocode, 'pseudocode', true);
+        ids(data.pseudocode, 'pseudocode');
+        for (const block of data.pseudocode) {
+            object(block, ['id', 'file', 'range', 'text'], ['blankLines'], 'pseudocode');
+            file(block.file);
+            range(block.range, 'pseudocode.range');
+            text(block.text, 'pseudocode.text');
+            if (Object.hasOwn(block, 'blankLines') && (!Number.isSafeInteger(block.blankLines) || block.blankLines < 0))
+                fail('pseudocode.blankLines', 'нужно неотрицательное целое');
+        }
+    }
     const positioned = (nodes, path) => {
         const used = new Set();
         for (const node of nodes) {

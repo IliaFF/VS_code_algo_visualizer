@@ -22,6 +22,25 @@ test('Реальный валидатор принимает подготовл�
     assert.throws(() => parseAnalysis(Buffer.from([0xff])), /encoded|encoding/i);
 });
 
+test('Учебный псевдокод сохраняет порядок исходника, непересекающиеся блоки и пустые строки', () => {
+    const data = parseAnalysis(json);
+    const lines = canonical(source).split('\n');
+    let previous;
+    for (const block of data.pseudocode) {
+        assert.equal(block.file, 'algorithm.cjs');
+        const {binding, bindingError} = resolveSection(source, {range: block.range, nodes: []});
+        assert.ok(binding, bindingError);
+        if (previous) {
+            assert.ok(previous.end.line < binding.start.line, block.id);
+            const gap = lines.slice(previous.end.line + 1, binding.start.line);
+            assert.equal(block.blankLines ?? 0, gap.filter(line => !line.trim()).length, block.id);
+        }
+        const span = lines.slice(binding.start.line, binding.end.line + 1);
+        assert.equal(span.filter(line => !line.trim()).length, block.text.split('\n').filter(line => !line.trim()).length, block.id);
+        previous = binding;
+    }
+});
+
 test('Псевдокод необязателен и остаётся многострочным текстом после привязки', () => {
     const data = fresh();
     const section = data.sections[0];
@@ -50,6 +69,23 @@ test('Псевдокод программы необязателен и сохр
     for (const value of [null, ['Шаг']]) {
         data.pseudocode = value;
         assert.throws(() => parseAnalysis(JSON.stringify(data)), /pseudocode/);
+    }
+});
+
+test('Связанные блоки псевдокода указывают на описанные файлы и хранят пустые строки', () => {
+    const data = fresh();
+    const block = {id: 'main', file: 'algorithm.cjs', range: {start: 'const', end: 'return'}, text: '  Верни результат.', blankLines: 2};
+    data.pseudocode = [block];
+    assert.deepEqual(parseAnalysis(JSON.stringify(data)).pseudocode, [block]);
+    for (const [invalid, error] of [
+        [[], /pseudocode/],
+        [[block, block], /pseudocode/],
+        [[{...block, blankLines: -1}], /blankLines/],
+        [[{...block, range: {start: '', end: 'return'}}], /pseudocode.range/],
+        [[{...block, file: '../other.cjs'}], /неописанный файл/]
+    ]) {
+        data.pseudocode = invalid;
+        assert.throws(() => parseAnalysis(JSON.stringify(data)), error);
     }
 });
 
