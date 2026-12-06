@@ -39,7 +39,7 @@ function validPath(value, directory = false) {
         && value.split('/').every(part => part && part !== '.' && part !== '..');
 }
 function validateAnalysis(data) {
-    object(data, ['version', 'title', 'summary', 'entries', 'overview', 'sections'], ['properties', 'pseudocode'], '$');
+    object(data, ['version', 'title', 'summary', 'entries', 'overview', 'sections'], ['properties', 'pseudocode', 'pseudocodeGlossary'], '$');
     if (data.version !== 1) fail('version', 'поддерживается только версия 1');
     text(data.title, 'title'); text(data.summary, 'summary');
     array(data.entries, 'entries', true); array(data.sections, 'sections', true);
@@ -64,6 +64,20 @@ function validateAnalysis(data) {
             text(block.text, 'pseudocode.text');
             if (Object.hasOwn(block, 'blankLines') && (!Number.isSafeInteger(block.blankLines) || block.blankLines < 0))
                 fail('pseudocode.blankLines', 'нужно неотрицательное целое');
+        }
+    }
+    if (Object.hasOwn(data, 'pseudocodeGlossary')) {
+        const path = 'pseudocodeGlossary';
+        array(data.pseudocodeGlossary, path, true);
+        if (!Array.isArray(data.pseudocode) && !data.pseudocode?.trim())
+            fail(path, 'нужен псевдокод программы');
+        const terms = new Set();
+        for (const item of data.pseudocodeGlossary) {
+            object(item, ['term', 'definition'], [], path);
+            text(item.term, path + '.term'); text(item.definition, path + '.definition');
+            const term = item.term.trim().toLowerCase();
+            if (terms.has(term)) fail(path + '.term', 'повторный термин');
+            terms.add(term);
         }
     }
     const positioned = (nodes, path) => {

@@ -641,16 +641,45 @@ function animateGraph(previous, owners) {
         edges.animate([{opacity: 0}, {opacity: 1}], {duration: 100});
     });
 }
+const programKeywords = new Set([
+    'если', 'иначе', 'то', 'для', 'каждого', 'каждой', 'пока', 'повторяй',
+    'верни', 'вернуть', 'перейди', 'перейти', 'продолжи', 'прерви', 'вызови'
+]);
+function colorProgramText(parent, text) {
+    // Highlight whole lexemes in prose without interpreting it as HTML or a language grammar.
+    let offset = 0;
+    for (const token of text.matchAll(/[\p{L}\p{M}\p{N}_]+(?:[.,]\p{Nd}+)?/gu)) {
+        const word = token[0];
+        const kind = programKeywords.has(word.toLowerCase()) ? 'keyword'
+            : /^\p{Nd}+(?:[.,]\p{Nd}+)?$/u.test(word) ? 'number' : null;
+        if (!kind) continue;
+        parent.append(text.slice(offset, token.index), element('span', word, 'program-' + kind));
+        offset = token.index + word.length;
+    }
+    parent.append(text.slice(offset));
+}
 function programView(open) {
-    const {pseudocode} = state.data;
+    const {pseudocode, pseudocodeGlossary} = state.data;
     const linked = Array.isArray(pseudocode);
     if (!linked && !pseudocode?.trim()) return null;
     const program = element('details', undefined, 'program-pseudocode');
     const summary = element('summary', 'Псевдокод программы');
+    const source = element('div', undefined, 'program-source');
     program.append(summary);
+    if (pseudocodeGlossary?.length) {
+        const glossary = element('div', undefined, 'program-glossary');
+        const definitions = element('dl');
+        for (const {term, definition} of pseudocodeGlossary)
+            definitions.append(element('dt', term), element('dd', definition));
+        glossary.append(element('h3', 'Словарь'), definitions);
+        program.append(glossary);
+    }
+    program.append(source);
     if (!linked) {
         program.open = Boolean(open);
-        program.append(element('p', pseudocode));
+        const code = element('pre', undefined, 'program-text');
+        colorProgramText(code, pseudocode);
+        source.append(code);
         return program;
     }
     summary.addEventListener('click', event => {
@@ -661,9 +690,10 @@ function programView(open) {
     for (const block of pseudocode) {
         if (block.file !== file) {
             file = block.file;
-            program.append(element('h3', file));
+            source.append(element('h3', file));
         }
-        const item = button(block.text, 'program-reveal', block.id);
+        const item = button(undefined, 'program-reveal', block.id);
+        colorProgramText(item, block.text);
         item.classList.add('program-block');
         if (block.blankLines) item.style.marginBlockStart = block.blankLines + 'lh';
         const error = state.programErrors?.[block.id];
@@ -672,8 +702,8 @@ function programView(open) {
             const warning = element('div', error, 'warning');
             warning.id = 'program-warning-' + block.id;
             item.setAttribute('aria-describedby', warning.id);
-            program.append(item, warning);
-        } else program.append(item);
+            source.append(item, warning);
+        } else source.append(item);
     }
     return program;
 }

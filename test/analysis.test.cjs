@@ -61,6 +61,7 @@ test('Псевдокод необязателен и остаётся много
 test('Псевдокод программы необязателен и сохраняется без преобразований', () => {
     const data = fresh();
     delete data.pseudocode;
+    delete data.pseudocodeGlossary;
     assert.equal(parseAnalysis(JSON.stringify(data)).pseudocode, undefined);
     for (const value of ['Если есть результат:\n  Верни результат.', '  \n']) {
         data.pseudocode = value;
@@ -87,6 +88,23 @@ test('Связанные блоки псевдокода указывают на
         data.pseudocode = invalid;
         assert.throws(() => parseAnalysis(JSON.stringify(data)), error);
     }
+});
+
+test('Словарь сохраняет определения и требует уникальные непустые термины и полный псевдокод', () => {
+    const data = fresh();
+    assert.deepEqual(parseAnalysis(JSON.stringify(data)).pseudocodeGlossary, data.pseudocodeGlossary);
+    const item = {term: 'Порог', definition: 'Число для досрочного выхода.'};
+    for (const invalid of [null, [], [item, {...item, term: ' порог '}], [{...item, term: ' '}], [{...item, definition: ''}]]) {
+        data.pseudocodeGlossary = invalid;
+        assert.throws(() => parseAnalysis(JSON.stringify(data)), /pseudocodeGlossary/);
+    }
+    data.pseudocodeGlossary = [item];
+    delete data.pseudocode;
+    assert.throws(() => parseAnalysis(JSON.stringify(data)), /pseudocodeGlossary/);
+    data.pseudocode = '   ';
+    assert.throws(() => parseAnalysis(JSON.stringify(data)), /pseudocodeGlossary/);
+    data.pseudocode = 'Проверь порог.';
+    assert.deepEqual(parseAnalysis(JSON.stringify(data)).pseudocodeGlossary, [item]);
 });
 
 test('SHA-256 файла задаётся строкой, а не массивом', () => {

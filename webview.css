@@ -40,9 +40,18 @@ article.overview-card{background:var(--vscode-sideBar-background,var(--vscode-ed
 .card-detail{padding-top:8px;border-top:1px solid var(--vscode-panel-border,#516176);max-height:14rem;overflow:auto;padding-inline:3px}
 .card-detail button{padding:6px 8px;font-size:12px;margin:4px 0}.card-detail h4{margin:4px 0}.card-detail .properties{padding:6px}
 
-.card-detail .pseudocode,.program-pseudocode p{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 8px}
-.program-pseudocode h3{margin:8px 0 4px;overflow-wrap:anywhere}
-.program-block{display:block;width:100%;margin:0;padding:0 4px;text-align:start;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;color:inherit;background:transparent;border:0;border-inline-start:3px solid transparent}
+.card-detail .pseudocode{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 8px}
+.program-source{--program-keyword:#82b8f5;--program-number:#b5cea8;margin:8px 0;padding:8px;border:1px solid var(--vscode-panel-border,#516176);border-radius:6px;color:var(--vscode-editor-foreground,#ddd);background:var(--vscode-editor-background,#18202b);font-family:var(--vscode-editor-font-family,monospace);font-size:var(--vscode-editor-font-size,13px);line-height:1.5}
+.vscode-light .program-source,.vscode-high-contrast-light .program-source{--program-keyword:#0052a3;--program-number:#087047}
+.program-glossary dl{margin:4px 0 8px}
+.program-glossary dt{font-weight:600}
+.program-glossary dd{margin:0 0 6px 12px}
+.program-source h3{margin:8px 0 4px;overflow-wrap:anywhere;color:var(--vscode-descriptionForeground,currentColor);font-size:inherit}
+.program-source h3:first-child{margin-top:0}
+.program-text,.program-block{font:inherit;margin:0;padding:0 4px;text-align:start;white-space:pre-wrap;overflow-wrap:anywhere;color:inherit}
+.program-block{background:transparent;border:0;border-radius:2px;border-inline-start:3px solid transparent}
+.program-keyword{color:var(--vscode-textLink-foreground,var(--program-keyword));font-weight:600}
+.program-number{color:var(--vscode-debugTokenExpression-number,var(--program-number))}
 .program-block[aria-pressed=true]{background:var(--vscode-editor-findMatchHighlightBackground,#414e5d);border-inline-start-color:var(--vscode-focusBorder,#70d4d4)}
 .program-block:not(:disabled):hover{outline:1px solid var(--vscode-focusBorder,#70d4d4);outline-offset:-1px}
 
