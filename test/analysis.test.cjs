@@ -22,6 +22,51 @@ test('Реальный валидатор принимает подготовл�
     assert.throws(() => parseAnalysis(Buffer.from([0xff])), /encoded|encoding/i);
 });
 
+test('Псевдокод необязателен и остаётся многострочным текстом после привязки', () => {
+    const data = fresh();
+    const section = data.sections[0];
+    const node = section.nodes[0];
+    delete node.pseudocode;
+    assert.equal(parseAnalysis(JSON.stringify(data)).sections[0].nodes[0].pseudocode, undefined);
+    for (const value of ['Если достигнут предел:\n  Верни результат.', '  \n']) {
+        node.pseudocode = value;
+        const parsed = parseAnalysis(JSON.stringify(data));
+        assert.equal(resolveSection(source, parsed.sections[0]).nodes[0].pseudocode, value);
+    }
+    for (const value of [null, ['Шаг']]) {
+        node.pseudocode = value;
+        assert.throws(() => parseAnalysis(JSON.stringify(data)), /pseudocode/);
+    }
+});
+
+test('Псевдокод программы необязателен и сохраняется без преобразований', () => {
+    const data = fresh();
+    delete data.pseudocode;
+    assert.equal(parseAnalysis(JSON.stringify(data)).pseudocode, undefined);
+    for (const value of ['Если есть результат:\n  Верни результат.', '  \n']) {
+        data.pseudocode = value;
+        assert.equal(parseAnalysis(JSON.stringify(data)).pseudocode, value);
+    }
+    for (const value of [null, ['Шаг']]) {
+        data.pseudocode = value;
+        assert.throws(() => parseAnalysis(JSON.stringify(data)), /pseudocode/);
+    }
+});
+
+test('SHA-256 файла задаётся строкой, а не массивом', () => {
+    const data = fresh();
+    data.entries[0].sha256 = [data.entries[0].sha256];
+    assert.throws(() => parseAnalysis(JSON.stringify(data)), /sha256/);
+});
+
+test('Свёрнутый блок сохраняет петлю исходного узла', () => {
+    const data = fresh(), section = data.sections.find(item => item.groups?.some(group => group.id === 'validation'));
+    section.edges.push({from: 'check-limit', to: 'check-limit', label: 'Повторить проверку'});
+    parseAnalysis(JSON.stringify(data));
+    assert.ok(projectGraph(section).edges.some(edge => edge.from === 'validation' && edge.to === 'validation'
+        && edge.label === 'Повторить проверку'));
+});
+
 test('Граница JSON: неверные поля, ссылки, пути и структура графа не принимаются', () => {
     const mutations = [
         data => { data.version = 2; },

@@ -43,6 +43,8 @@ async function createAnalysisSession(vscode, root, analysisUri) {
     let bound;
     let revision = 0;
     let epoch = 0;
+    let hoverEpoch;
+    let manualEpoch;
     let reloadId = 0;
     let disposed = false;
     let highlighted;
@@ -166,6 +168,13 @@ async function createAnalysisSession(vscode, root, analysisUri) {
         send(true);
     }
     async function revealSource(source, hover = false, selected, nodeId) {
+        if (hover) return showSource(source, hover, selected, nodeId);
+        const current = epoch;
+        manualEpoch = current;
+        try { await showSource(source, hover, selected, nodeId); }
+        finally { if (manualEpoch === current) manualEpoch = undefined; }
+    }
+    async function showSource(source, hover, selected, nodeId) {
         const current = epoch;
         const filePath = source.file;
         const file = files.get(filePath);
@@ -179,14 +188,15 @@ async function createAnalysisSession(vscode, root, analysisUri) {
             if (disposed || current !== epoch) return;
             rebind();
         }
-        const version = file.document.version;
-        const resolvedSection = resolveSection(file.document.getText(), selected || {range: source.range, nodes: []});
+        const document = file.document;
+        const version = document.version;
+        const resolvedSection = resolveSection(document.getText(), selected || {range: source.range, nodes: []});
         const target = selected ? [...resolvedSection.nodes, ...(resolvedSection.groups || [])].find(item => item.id === nodeId) : resolvedSection;
         const resolved = target?.binding;
         if (!resolved) throw new Error(target?.bindingError || 'Неоднозначный диапазон кода');
-        let editor = vscode.window.visibleTextEditors.find(item => item.document === file.document && item.viewColumn === column);
-        if (!hover) editor = await vscode.window.showTextDocument(file.document, {viewColumn: column, preserveFocus: true, preview: false});
-        if (disposed || current !== epoch || version !== file.document.version || !editor) return;
+        let editor = vscode.window.visibleTextEditors.find(item => item.document === document && item.viewColumn === column);
+        if (!hover) editor = await vscode.window.showTextDocument(document, {viewColumn: column, preserveFocus: true, preview: false});
+        if (disposed || current !== epoch || document !== file.document || version !== document.version || !editor) return;
         const range = highlight(editor, resolved);
         if (!hover) editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
     }
@@ -197,6 +207,7 @@ async function createAnalysisSession(vscode, root, analysisUri) {
         if (disposed || !message || typeof message !== 'object') return;
         if (message.type === 'ready') return send();
         if (message.revision !== revision) return;
+        if (manualEpoch === epoch && ['hover', 'overview-hover'].includes(message.type)) return;
         let actionEpoch = epoch;
         try {
             if (message.type === 'reload') {
@@ -225,7 +236,10 @@ async function createAnalysisSession(vscode, root, analysisUri) {
             }
             if (message.type === 'path' && data.entries.some(entry => entry.path === message.id)) return navigate({kind: 'path', id: message.id});
             if (message.type === 'section' && data.sections.some(item => item.id === message.id)) return navigate({kind: 'section', id: message.id});
-            if (message.type === 'clear') { ++epoch; return clear(); }
+            if (message.type === 'clear') {
+                if (hoverEpoch === epoch) { ++epoch; clear(); }
+                return;
+            }
             if (message.type === 'lock-detail') { detailLocked = !detailLocked; return send(); }
             if (message.type === 'expand-active') {
                 if (route.kind === 'overview') {
@@ -238,6 +252,12 @@ async function createAnalysisSession(vscode, root, analysisUri) {
                 openGroups().add(owner.id);
                 return send();
             }
+            if (route.kind === 'overview' && message.type === 'overview-select') {
+                if (!data.overview.nodes.some(node => node.id === message.id)) return;
+                ++epoch; clear();
+                activeNode = message.id;
+                return send();
+            }
             if (route.kind === 'overview' && ['overview-inspect', 'overview-hover', 'overview-reveal'].includes(message.type)) {
                 const node = data.overview.nodes.find(item => item.id === message.id);
                 if (!node) return;
@@ -245,6 +265,7 @@ async function createAnalysisSession(vscode, root, analysisUri) {
                 const index = message.source === undefined ? (sources.length === 1 ? 0 : undefined) : message.source;
                 if (message.type !== 'overview-inspect' && (!Number.isInteger(index) || !sources[index])) return;
                 ++epoch; clear(); actionEpoch = epoch; actionError = '';
+                if (message.type === 'overview-hover') hoverEpoch = epoch;
                 if (message.type === 'overview-inspect') { activeNode = node.id; send(); }
                 if (Number.isInteger(index) && sources[index]) await revealSource(sources[index], message.type === 'overview-hover');
                 if (!disposed && actionEpoch === epoch && message.type !== 'overview-hover') send();
@@ -282,7 +303,8 @@ async function createAnalysisSession(vscode, root, analysisUri) {
             if (!['inspect', 'reveal', 'hover', 'callee-code'].includes(message.type)) return;
             if (message.type === 'inspect') { ++epoch; clear(); activeNode = node.id; return send(); }
             ++epoch;
-            if (message.type !== 'hover') activeNode = node.id;
+            if (message.type === 'hover') hoverEpoch = epoch;
+            else activeNode = node.id;
             actionEpoch = epoch;
             actionError = '';
             await reveal(node, message.type === 'callee-code', message.type === 'hover');
@@ -293,6 +315,17 @@ async function createAnalysisSession(vscode, root, analysisUri) {
                 if (!['hover', 'overview-hover'].includes(message.type)) { actionError = error.message; send(); }
             }
         }
+    }));
+    subscriptions.push(vscode.workspace.onDidOpenTextDocument(document => {
+        let replaced = false;
+        for (const file of files.values()) {
+            if (file.document && file.document !== document && file.uri.toString() === document.uri.toString()) {
+                file.document = document;
+                replaced = true;
+            }
+        }
+        // Opening can be part of a reveal, so refresh without cancelling that command.
+        if (replaced) { rebind(); send(); }
     }));
     subscriptions.push(vscode.workspace.onDidChangeTextDocument(event => {
         const file = [...files.values()].find(file => file.uri?.toString() === event.document.uri.toString());

@@ -12,6 +12,9 @@ const {parseAnalysis, resolveSection, projectGraph} = require('../analysis.cjs')
 const root = path.join(__dirname, '..');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'algo-viewport-regression-'));
 const data = parseAnalysis(fs.readFileSync(path.join(root, 'examples/analysis-contract/analysis.json')));
+const [, blankNode] = data.sections[0].nodes.filter(node => node.detail);
+delete data.sections[0].nodes[0].pseudocode;
+blankNode.pseudocode = '  \n';
 const bound = resolveSection(fs.readFileSync(path.join(root, 'examples/analysis-contract/algorithm.cjs'), 'utf8'), data.sections[0]);
 const expanded = bound.groups.map(group => group.id);
 const model = {type: 'analysis-state', data, bound, graph: projectGraph(bound, new Set(expanded)), expanded,
@@ -50,20 +53,110 @@ window.addEventListener('load', async () => {
         check(document.querySelector('.analysis-node.selected')?.dataset.node === childGroup, 'locked detail highlights the collapsed block');
         await send({...browserState, graph: foldedGraph, expanded: [], activeNode: null, detailLocked: true});
         check(unfold()?.disabled === true, 'clearing selection disables unfolding without a layout change');
+        const foldedViewport = document.querySelector('.graph-viewport');
+        const foldedCard = foldedViewport.querySelector('[data-node="' + childGroup + '"]');
+        const inFrame = () => {
+            const card = foldedCard.getBoundingClientRect(), frame = foldedViewport.getBoundingClientRect();
+            return card.right > frame.left && card.left < frame.right && card.bottom > frame.top && card.top < frame.bottom;
+        };
+        foldedViewport.scrollLeft = foldedViewport.scrollWidth;
+        foldedViewport.scrollTop = foldedViewport.scrollHeight;
+        check(!inFrame(), 'the folded block starts outside the viewport');
         await send({...browserState, graph: foldedGraph, expanded: [], activeNode: childNode, detailLocked: true});
+        check(inFrame(), 'the camera reveals the selected folded block');
+        check(foldedViewport.contains(foldedCard) && !foldedViewport.querySelector('[data-node="' + childNode + '"]'), 'the camera does not unfold the block');
         check(unfold()?.disabled === false, 'a folded block with the active node can be unfolded by the button');
         unfold().click(); await wait();
         check(window.browserMessages.some(message => message.type === 'expand-active'), 'the unfolding button asks the host');
-        const overviewData = {...browserState.data, overview: {edges: [], nodes: [
-            {id: 'overview-a', title: 'A', summary: 'a', target: {section: browserState.bound.id}},
-            {id: 'overview-b', title: 'B', summary: 'b', target: {path: browserState.bound.file}}]}};
+        const overviewData = {...browserState.data, overview: {edges: [
+            {from: 'overview-a', to: 'overview-b', label: 'Первый вызов'},
+            {from: 'overview-a', to: 'overview-b', label: 'Второй вызов'},
+            {from: 'overview-b', to: 'overview-a', label: 'Входящий вызов'},
+            {from: 'overview-a', to: 'overview-a', label: 'Своя петля'}], nodes: [
+            {id: 'overview-a', title: 'A', summary: 'a', row: 0, column: 0, target: {section: browserState.bound.id}},
+            {id: 'overview-b', title: 'B', summary: 'b', row: 1, column: 1, target: {path: browserState.bound.file}}]}};
         await send({...browserState, data: overviewData, bound: null, graph: null, route: {kind: 'overview'}, activeNode: 'overview-a'});
         check([...document.querySelectorAll('.analysis-node.selected')].map(card => card.dataset.node).join(',') === 'overview-a', 'the overview selects only its active card');
         check(unfold()?.disabled === false, 'the selected overview card can open details');
+        const links = document.querySelector('.overview-links');
+        check([...links.querySelectorAll('h4')].map(heading => heading.textContent).join(',') === 'Входящие,Исходящие,Петли', 'overview lists directions separately');
+        check([...links.querySelectorAll('li')].map(row => row.textContent).join(',') === 'BВходящий вызов,BПервый вызов,BВторой вызов,Своя петля', 'parallel labels and one self-loop');
+        const neighbor = links.querySelector('button');
+        neighbor.focus();
+        await send({...browserState, data: overviewData, bound: null, graph: null, route: {kind: 'overview'}, activeNode: 'overview-a'});
+        check(document.activeElement === neighbor, 'unchanged selection preserves focus');
+        neighbor.click();
+        check(window.browserMessages.at(-1).type === 'overview-select' && window.browserMessages.at(-1).id === 'overview-b', 'link requests selection instead of opening code');
+        await send({...browserState, data: overviewData, bound: null, graph: null, route: {kind: 'overview'}, activeNode: 'overview-b'});
+        check(document.activeElement.closest('.overview-card')?.dataset.node === 'overview-b', 'link transfers focus to the neighboring card');
+        const neighborBox = document.activeElement.closest('.overview-card').getBoundingClientRect();
+        const graphBox = document.querySelector('.graph-viewport').getBoundingClientRect();
+        check(neighborBox.right > graphBox.left && neighborBox.left < graphBox.right && neighborBox.bottom > graphBox.top && neighborBox.top < graphBox.bottom, 'neighbor is in frame');
         await send({...browserState, data: overviewData, bound: null, graph: null, route: {kind: 'overview'}, activeNode: null});
         check(unfold()?.disabled === true, 'unselected overview disables details without changing layout');
         await send({...browserState, data: overviewData, bound: null, graph: null, route: {kind: 'overview'}, activeNode: 'overview-a'});
         check(unfold()?.disabled === false, 'cursor selection enables overview details without changing layout');
+        const detailButton = id => document.querySelector('[data-node="' + id + '"] .card-detail-toggle');
+        const openDetails = () => [...document.querySelectorAll('.card-detail-toggle[aria-expanded="true"]')];
+        const toggleDetail = id => {
+            const control = detailButton(id);
+            control.focus(); control.click();
+            check(document.activeElement === control, 'inline toggle keeps keyboard focus');
+        };
+        const legend = document.querySelector('.graph-legend');
+        check(!legend.open, 'legend is collapsed by default');
+        const fit = [...document.querySelectorAll('.graph-tools button')].find(item => item.textContent === 'Вписать');
+        const overviewViewport = document.querySelector('.graph-viewport');
+        overviewViewport.style.width = '280px';
+        await wait(); fit.click(); await wait();
+        const fitBox = overviewViewport.getBoundingClientRect();
+        check([...overviewViewport.querySelectorAll('.overview-card, .edge-label')].every(item => {
+            const r = item.getBoundingClientRect();
+            return r.left >= fitBox.left && r.right <= fitBox.right && r.top >= fitBox.top && r.bottom <= fitBox.bottom;
+        }), 'fit frames all cards and edge labels');
+        check(!!overviewViewport.querySelector('.overview-compact') && getComputedStyle(overviewViewport.querySelector('.overview-summary')).display === 'none', 'fit simplifies overview summaries at low scale');
+        check(overviewViewport.querySelector('.overview-card.selected')?.dataset.node === 'overview-a', 'fit retains selection');
+        const query = document.querySelector('#map-query');
+        const search = q => { query.value = q; query.dispatchEvent(new Event('input')); return [...document.querySelectorAll('.map-results button')]; };
+        check(search('a')[0]?.dataset.id === 'overview-a', 'search matches title case-insensitively');
+        check(search(browserState.bound.file).length === 2, 'search matches file targets and section paths');
+        check(search('Второй вызов').map(item => item.dataset.id).join() === 'overview-b', 'search matches edge label and selects its destination');
+        query.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+        check(window.browserMessages.at(-1).type === 'overview-select' && window.browserMessages.at(-1).id === 'overview-b', 'Enter requests the first search result');
+        await send({...browserState, data: overviewData, bound: null, graph: null, route: {kind: 'overview'}, activeNode: 'overview-b'});
+        check(document.activeElement.closest('.overview-card')?.dataset.node === 'overview-b' && links.textContent.includes('Второй вызов'), 'search focuses the result and updates its links');
+        check(search('ничего нет').length === 0 && document.querySelector('.map-search-status').textContent === 'Совпадений нет', 'search has an empty state');
+        overviewViewport.style.width = '450px';
+        document.querySelector('[aria-label="Сбросить масштаб до 100%"]').click();
+        toggleDetail('overview-a');
+        check(openDetails().length === 1 && openDetails()[0] === detailButton('overview-a'), 'overview opens one card in place');
+        check(detailButton('overview-a').nextElementSibling.textContent.includes('Первый вызов'), 'inline overview details include links');
+        toggleDetail('overview-b');
+        check(openDetails().length === 1 && openDetails()[0] === detailButton('overview-b'), 'the next overview card closes the previous one');
+        toggleDetail('overview-b');
+        check(!openDetails().length, 'repeat press closes overview details');
+        await send(browserState);
+        const explained = browserState.graph.nodes.find(node => node.detail);
+        check(!document.querySelector('.pseudocode'), 'closed cards do not show pseudocode');
+        toggleDetail(explained.id);
+        const body = detailButton(explained.id).nextElementSibling;
+        check(body.firstElementChild.textContent === explained.detail, 'algorithm shows the authored explanation in the card');
+        const pseudocode = body.querySelector('.pseudocode');
+        check(pseudocode?.previousElementSibling.textContent === 'Псевдокод' && pseudocode.previousElementSibling.previousElementSibling === body.firstElementChild, 'pseudocode follows the explanation');
+        check(pseudocode.textContent === explained.pseudocode && getComputedStyle(pseudocode).whiteSpace === 'pre-wrap', 'pseudocode preserves lines and indentation');
+        check(openDetails().length === 1 && document.querySelector('#analysis-detail').hidden, 'algorithm details stay in the graph');
+        await send({...browserState, actionError: 'refresh the same graph'});
+        check(openDetails()[0] === detailButton(explained.id) && document.activeElement === openDetails()[0], 'graph redraw retains open detail and focus');
+        toggleDetail(explained.id);
+        for (const empty of [browserState.graph.nodes.find(node => node.pseudocode === undefined), browserState.graph.nodes.find(node => node.pseudocode && !node.pseudocode.trim())]) {
+            toggleDetail(empty.id);
+            check(!detailButton(empty.id).nextElementSibling.textContent.includes('Псевдокод'), 'missing or blank pseudocode has no heading');
+            toggleDetail(empty.id);
+        }
+        await send({...browserState, graph: foldedGraph, expanded: []});
+        toggleDetail(childGroup);
+        check(openDetails().length === 1 && !detailButton(childNode) && document.querySelector('[data-node="' + childGroup + '"] [data-action="toggle-group"]').getAttribute('aria-expanded') === 'false', 'details do not unfold a collapsed group');
+        toggleDetail(childGroup);
         await send(browserState);
         await send({...browserState, activeNode: browserState.graph.nodes[0].id}); verify('node selection');
         await send({...browserState, graph: foldedGraph, expanded: []}); verify('fold');
@@ -80,6 +173,16 @@ window.addEventListener('load', async () => {
         await send({...browserState, graph: longGraph});
         const longHeights = fits();
         check(longHeights.some(height => height > 22), 'a long edge label wraps instead of shrinking to a column');
+        const zoomOut = document.querySelector('[aria-label="Уменьшить граф"]');
+        zoomOut.click(); zoomOut.click(); zoomOut.click();
+        await send({...browserState, graph: longGraph, actionError: 'redraw at 70%'});
+        fits();
+        const resetZoom = document.querySelector('[aria-label="Сбросить масштаб до 100%"]');
+        resetZoom.click();
+        document.querySelector('[aria-label="Увеличить граф"]').click();
+        await send({...browserState, graph: longGraph, actionError: 'redraw at 110%'});
+        fits();
+        document.querySelector('[aria-label="Сбросить масштаб до 100%"]').click();
         await send(browserState); verify('unfold');
         await send({...browserState, actionError: 'Test rerender'}); verify('status update');
         const frame = document.querySelector('.graph-viewport');
@@ -123,6 +226,23 @@ window.addEventListener('load', async () => {
         window.dispatchEvent(new Event('resize')); await wait(); verify('window resize');
         await send({...browserState, bound: {...browserState.bound, id: 'other'}, route: {kind: 'section', id: 'other'}}); verify('other graph');
         await send(browserState); verify('back');
+        const programText = ['Если есть результат:', '  Верни <результат>.'].join(String.fromCharCode(10));
+        const programState = {...browserState, route: {kind: 'overview'}, bound: null, graph: null};
+        await send({...programState, data: {...programState.data, pseudocode: programText}});
+        const program = document.querySelector('.program-pseudocode');
+        const control = program?.querySelector('summary');
+        check(!program?.open && control?.textContent === 'Псевдокод программы', 'program pseudocode starts collapsed in overview');
+        control.click();
+        const text = program.querySelector('p');
+        check(program.open && text.textContent === programText && !text.children.length, 'program pseudocode opens as plain text');
+        check(getComputedStyle(text).whiteSpace === 'pre-wrap', 'program pseudocode preserves lines and indentation');
+        control.click();
+        check(!program.open, 'program pseudocode closes');
+        for (const empty of [undefined, '  ']) {
+            const data = {...programState.data, pseudocode: empty};
+            await send({...programState, data});
+            check(!document.querySelector('.program-pseudocode'), 'missing or blank program pseudocode has no control');
+        }
         report.ok = true;
     } catch (error) { report.error = error.message; }
     const output = document.createElement('pre'); output.id = 'viewport-report';

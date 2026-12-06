@@ -207,19 +207,22 @@ window.addEventListener('load', async () => {
         await wait();
         const overview = document.querySelector('.graph-canvas');
         const overviewSvg = overview.querySelector('svg');
-        const overviewLabels = [...overviewSvg.querySelectorAll('.edge-label')];
+        const labels = () => [...overviewSvg.querySelectorAll('.edge-label')];
+        const overviewLabels = labels();
         const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
         const checkOverviewLabels = () => {
-            const boxes = overviewLabels.map(label => label.getBoundingClientRect());
+            const currentLabels = labels();
+            const boxes = currentLabels.map(label => label.getBoundingClientRect());
             const cards = [...overview.querySelectorAll('.analysis-node')].map(card => card.getBoundingClientRect());
             boxes.forEach((box, index) => {
                 check(boxes.slice(index + 1).every(other => !overlap(box, other)), 'geometry overview labels must not overlap each other');
                 check(cards.every(card => !overlap(box, card)), 'geometry overview labels must not cover cards');
-                check(overviewLabels[index].textContent === geometryData.overview.edges[index].label, 'full relation text preserved');
+                check(currentLabels[index].textContent === geometryData.overview.edges[index].label, 'full relation text preserved');
             });
         };
         checkOverviewLabels();
-        const edgeControls = [...overviewSvg.querySelectorAll('.edge-control[tabindex="0"]')];
+        const currentControls = () => [...overviewSvg.querySelectorAll('.edge-control[tabindex="0"]')];
+        const edgeControls = currentControls();
         check(edgeControls.length === geometryData.overview.edges.length, 'each edge must be keyboard focusable');
         const selection = [...overview.querySelectorAll('.selected')].map(card => card.dataset.node).join(',');
         check(selection === geometryData.overview.nodes[0].id, 'preselected card present before edge interaction');
@@ -260,14 +263,16 @@ window.addEventListener('load', async () => {
         await wait();
         check(overview.dataset.scale === '0.6', 'overview exercised at 60% scale');
         checkOverviewLabels();
-        const first = edgeControls[0];
+        const compactControls = currentControls();
+        check(compactControls.length === geometryData.overview.edges.length, 'compact overview retains every keyboard control');
+        const first = compactControls[0];
         first.dispatchEvent(new PointerEvent('pointerenter'));
         verifyHighlight(first, geometryData.overview.edges[0]);
         first.dispatchEvent(new PointerEvent('pointerleave'));
         verifyCleared();
         const area = overview.closest('.graph-viewport');
         let pathReachable = false;
-        edgeControls.forEach((control, index) => {
+        compactControls.forEach((control, index) => {
             const hit = control.querySelector('.edge-hit');
             let reachable = false;
             for (let distance = 12; distance < hit.getTotalLength() - 12 && (!reachable || !pathReachable); distance += 20) {

@@ -39,7 +39,8 @@ function validPath(value, directory = false) {
         && value.split('/').every(part => part && part !== '.' && part !== '..');
 }
 function validateAnalysis(data) {
-    object(data, ['version', 'title', 'summary', 'entries', 'overview', 'sections'], ['properties'], '$');
+    object(data, ['version', 'title', 'summary', 'entries', 'overview', 'sections'], ['properties', 'pseudocode'], '$');
+    if (Object.hasOwn(data, 'pseudocode') && typeof data.pseudocode !== 'string') fail('pseudocode', 'нужен текст');
     if (data.version !== 1) fail('version', 'поддерживается только версия 1');
     text(data.title, 'title'); text(data.summary, 'summary');
     array(data.entries, 'entries', true); array(data.sections, 'sections', true);
@@ -49,7 +50,7 @@ function validateAnalysis(data) {
         oneOf(entry.kind, ['directory', 'file'], 'entries.kind');
         if (!validPath(entry.path, entry.kind === 'directory') || entries.has(entry.path)) fail('entries.path', 'недопустимый или повторный путь');
         text(entry.summary, entry.path);
-        if (entry.kind === 'file' ? !/^[a-f0-9]{64}$/.test(entry.sha256 || '') : Object.hasOwn(entry, 'sha256')) fail(entry.path, 'неверное поле sha256');
+        if (entry.kind === 'file' ? (typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256)) : Object.hasOwn(entry, 'sha256')) fail(entry.path, 'неверное поле sha256');
         entries.set(entry.path, entry);
     }
     const sections = ids(data.sections, 'sections');
@@ -99,9 +100,10 @@ function validateAnalysis(data) {
         array(section.nodes, section.id + '.nodes', true);
         const nodes = ids(section.nodes, section.id + '.nodes');
         for (const node of section.nodes) {
-            object(node, ['id', 'title', 'summary', 'range', ...(graph ? ['kind', 'row', 'column'] : [])], ['detail', 'callee'], section.id + '.' + node.id);
+            object(node, ['id', 'title', 'summary', 'range', ...(graph ? ['kind', 'row', 'column'] : [])], ['detail', 'pseudocode', 'callee'], section.id + '.' + node.id);
             text(node.title, node.id); text(node.summary, node.id); range(node.range, node.id + '.range');
             if (Object.hasOwn(node, 'detail') && typeof node.detail !== 'string') fail(node.id, 'detail должен быть текстом');
+            if (Object.hasOwn(node, 'pseudocode') && typeof node.pseudocode !== 'string') fail(node.id, 'pseudocode должен быть текстом');
             if (graph) oneOf(node.kind, ['action', 'condition', 'exit'], node.id + '.kind');
             if (node.callee) {
                 object(node.callee, ['file', 'range'], ['section'], node.id + '.callee');
@@ -219,7 +221,7 @@ function projectGraph(section, expanded = new Set()) {
     const edges = [], seen = new Set();
     for (const edge of section.edges) {
         const from = owner.get(edge.from) || edge.from, to = owner.get(edge.to) || edge.to;
-        if (from === to && owner.has(edge.from)) continue;
+        if (from === to && edge.from !== edge.to) continue;
         const key = JSON.stringify([from, to, edge.label]);
         if (!seen.has(key)) { edges.push({...edge, from, to}); seen.add(key); }
     }

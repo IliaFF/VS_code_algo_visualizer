@@ -19,7 +19,7 @@ async function harness(t, prepare) {
     t.after(() => fs.rm(root, {recursive: true, force: true}));
     for (const file of ['analysis.json', 'algorithm.cjs']) await fs.copyFile(path.join(directory, file), path.join(root, file));
     if (prepare) await prepare(root);
-    const documents = new Map(), changes = new Set(), selections = new Set(), active = new Set();
+    const documents = new Map(), opens = new Set(), changes = new Set(), selections = new Set(), active = new Set();
     const editors = [], states = [], calls = [];
     class Uri {
         constructor(file) { this.fsPath = file; this.scheme = 'file'; }
@@ -36,12 +36,15 @@ async function harness(t, prepare) {
         workspace: {
             fs: {readFile: uri => fs.readFile(uri.fsPath)},
             async openTextDocument(uri) {
-                if (!documents.has(uri.fsPath)) {
+                if (!documents.has(uri.fsPath) || documents.get(uri.fsPath).isClosed) {
                     const text = await fs.readFile(uri.fsPath, 'utf8');
-                    documents.set(uri.fsPath, {uri, version: 1, text, getText() { return this.text; }});
+                    const document = {uri, version: 1, text, getText() { return this.text; }};
+                    documents.set(uri.fsPath, document);
+                    for (const callback of opens) callback(document);
                 }
                 return documents.get(uri.fsPath);
             },
+            onDidOpenTextDocument: callback => subscription(opens, callback),
             onDidChangeTextDocument: callback => subscription(changes, callback)
         },
         window: {
@@ -83,6 +86,46 @@ async function harness(t, prepare) {
     };
 }
 
+test('Повторное открытие изменённого файла обновляет актуальность и привязки', async t => {
+    const h = await harness(t);
+    await h.send('section', 'sum-positive');
+    const readStart = () => h.state().bound.nodes.find(node => node.id === 'read').binding.start.line;
+    const before = readStart();
+    assert.equal(h.state().freshness['algorithm.cjs'], 'same');
+    h.doc.isClosed = true;
+    await fs.writeFile(h.doc.uri.fsPath, '// external edit\n' + h.doc.text);
+    const document = await h.vscode.workspace.openTextDocument(h.doc.uri);
+    assert.notEqual(document, h.doc);
+    assert.equal(h.state().freshness['algorithm.cjs'], 'changed');
+    assert.equal(readStart(), before + 1);
+    document.isClosed = true;
+    await h.send('reveal', 'read');
+    assert.equal(h.editors[0].reveals[0].start.line, before + 1);
+});
+
+for (const [type, target] of [['clear'], ['hover', 'check-limit']]) {
+    test(`Сообщение ${type} не отменяет ручной переход к диапазону`, async t => {
+        const h = await harness(t);
+        await h.send('section', 'sum-positive');
+        const {binding} = h.state().bound.nodes.find(node => node.id === 'read');
+        const original = h.vscode.window.showTextDocument;
+        const opened = Promise.withResolvers(), resume = Promise.withResolvers();
+        h.vscode.window.showTextDocument = async (...args) => {
+            const editor = await original(...args);
+            opened.resolve();
+            await resume.promise;
+            return editor;
+        };
+        await h.send('hover', 'read');
+        const reveal = h.send('reveal', 'read');
+        await opened.promise;
+        try { await h.send(type, target); } finally { resume.resolve(); }
+        await reveal;
+        assert.equal(h.editors[0].reveals.length, 1, 'ручной переход должен прокрутить редактор');
+        assert.deepEqual(h.editors[0].reveals[0].start, binding.start);
+    });
+}
+
 test('JSON-сессия: обзор → раздел → код, свойства, неверные и устаревшие сообщения, закрытие', async t => {
     const h = await harness(t);
     assert.equal(h.state().route.kind, 'overview');
@@ -116,6 +159,18 @@ test('JSON-сессия: обзор → раздел → код, свойств�
     h.session.dispose();
     assert.equal(h.changes.size + h.selections.size + h.active.size, 0);
     assert.equal(h.editors[0].decorations.length, 0);
+});
+
+test('Выбор связанного блока остаётся в обзоре и не открывает исходник', async t => {
+    const h = await harness(t);
+    const id = h.state().data.overview.nodes.at(-1).id;
+    await h.send('overview-select', 'missing');
+    assert.equal(h.state().activeNode, null);
+    await h.send('overview-select', id);
+    assert.equal(h.state().route.kind, 'overview');
+    assert.equal(h.state().activeNode, id);
+    assert.equal(h.state().canBack, false);
+    assert.equal(h.calls.length, 0);
 });
 
 test('Курсор сохраняет обзор и выбирает карточку раздела без групп', async t => {
